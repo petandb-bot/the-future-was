@@ -20,11 +20,11 @@ Open http://localhost:8000. Camera access requires HTTPS or localhost.
 
 ## Limits
 
-Recording is real-time, up to 120 seconds. MP4 availability depends on the browser; Auto may use WebM. Save the last take before reloading. Offline caching is disabled.
+Recording is real-time, up to 5 minutes or approximately 160 MiB, whichever comes first. Keep the app in the foreground; 480 or 720 px is recommended on iPhone. Actual duration depends on the device and encoder. MP4 availability depends on the browser; Auto may use WebM. Save the last take before reloading. Offline caching is disabled.
 
 ## Development
 
-- `main`: stable release (v0.1.10).
+- `main`: stable release (v0.1.11).
 - `archive/v0.1.5`: preserved baseline.
 - `develop/experimental-devices`: independent experimental edition.
 

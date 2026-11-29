@@ -1,6 +1,8 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id), modes=window.SignalModes, video=$('inputVideo'), clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 let canvas=$('screen');
+const RECORD_SECONDS=300,RECORD_BYTES=160*1024*1024;
+function recordingOptions(width,height,mobile,audio,mimeType){return {...(mimeType?{mimeType}:{}),videoBitsPerSecond:width*height>600000?(mobile?3500000:4000000):2500000,...(audio?{audioBitsPerSecond:128000}:{})};}
 const params=[['exposure','Exposure',-2,2,.05],['contrast','Contrast',.5,2.5,.05],['character','Character',0,1,.01],['memory','Memory',0,1,.01],['signal','Signal loss',0,1,.01],['texture','Display texture',0,1,.01],['rate','Internal frame rate',2,30,1],['scanSeconds','Scan period (s)',1,16,.5],['resolution','Sensor scale',.5,2,.25]];
 const mobile=matchMedia('(max-width: 760px) and (pointer: coarse)').matches;
 const portraitStart=mobile&&matchMedia('(orientation: portrait)').matches;
@@ -266,7 +268,7 @@ function finish(r,chunks){
  if(rec!==r)return;clearInterval(recTimer);clearTimeout(r.saveTimeout);
  const mime=chunks.find(c=>c.type)?.type||r.mimeType||'video/webm',blob=new Blob(chunks,{type:mime});
  cleanup();rec=null;recordWhole=false;$('record').classList.remove('active');$('recordText').textContent='Record';$('recIndicator').hidden=true;if(gpuState==='ready')updateSize();locks();
- if(blob.size){result(blob,`signal-${stamp()}.${mime.includes('mp4')?'mp4':'webm'}`);status(recFailed?'Partial take available. Check playback.':'');}
+ if(blob.size){result(blob,`signal-${stamp()}.${mime.includes('mp4')?'mp4':'webm'}`);status(recFailed?'Partial take available. Check playback.':stopReason==='Size limit reached'?'Size limit reached. Video ready.':'');}
  else status('Recording failed or empty. Try 480 px or another format.');
 }
 async function record(){
@@ -274,7 +276,7 @@ async function record(){
  const startEpoch=gpuEpoch;const checkGPU=()=>{if(startEpoch!==gpuEpoch||!gpuReady()||document.hidden)throw Error('GPU or foreground changed; retry recording.');};
  busy=true;locks();recFailed=false;stopReason='';recordWhole=source==='video'&&$('whole').checked;
  try{
-  if(recordWhole&&video.duration>120)throw Error('Whole clip limit is 120 seconds. Use a shorter clip or Record a take.');
+  if(recordWhole&&(!Number.isFinite(video.duration)||video.duration>RECORD_SECONDS))throw Error('Whole clip limit is 5 minutes. Use a shorter clip or Record a take.');
   recStream=canvas.captureStream(mobile?24:30);const a=await audioTrack();if(a)recStream.addTrack(a);checkGPU();
   if(recordWhole){video.pause();video.loop=false;if(video.currentTime>.001){video.currentTime=0;await waitForMedia(video,'seeked',()=>!video.seeking&&video.currentTime<.01);}await waitForMedia(video,'loadeddata',()=>video.readyState>=2);checkGPU();resetMemory();const [w,h]=sourceSize();if(!uploadInput(video,w,h))throw Error('Video frame unavailable.');engine.step(performance.now()/1000,mode,s,0);engine.present(mode,s);sourceUploaded=true;lastInputTime=video.currentTime;}
   if(source==='video'&&video.paused&&!recordWhole)await withTimeout(video.play(),5000,'Tap Play before recording.');
@@ -286,17 +288,17 @@ async function record(){
   for(const mimeType of types){
    let candidate;try{
     if(mimeType&&MediaRecorder.isTypeSupported&&!MediaRecorder.isTypeSupported(mimeType))continue;
-    candidate=new MediaRecorder(recStream,{...(mimeType?{mimeType}:{}),videoBitsPerSecond:canvas.width*canvas.height>600000?5000000:2500000});
-    const local=[];candidate.savedChunks=local;candidate.ondataavailable=e=>{if(e.data.size){local.push(e.data);if(rec===candidate){bytesRecorded+=e.data.size;if(bytesRecorded>=160*1024*1024)stop('Size limit reached');}}};
+    candidate=new MediaRecorder(recStream,recordingOptions(canvas.width,canvas.height,mobile,!!a,mimeType));
+    const local=[];candidate.savedChunks=local;candidate.ondataavailable=e=>{if(e.data.size){local.push(e.data);if(rec===candidate){bytesRecorded+=e.data.size;if(bytesRecorded>=RECORD_BYTES)stop('Size limit reached');}}};
     candidate.onerror=e=>{if(rec!==candidate)return;recFailed=true;stop('Encoder error');};candidate.onstop=()=>finish(candidate,local);
     candidate.start(1000);if(candidate.state==='inactive')throw Error('Encoder did not start.');r=candidate;break;
    }catch(e){errors.push(e.message);if(candidate){candidate.onstop=null;candidate.ondataavailable=null;candidate.onerror=null;if(candidate.state!=='inactive')try{candidate.stop();}catch{}}}
   }
   if(!r)throw Error('No working encoder for '+pref+'. Try Auto or 480 px. '+(errors[errors.length-1]||''));
   rec=r;recordStart=performance.now();$('recordText').textContent='Stop';$('record').classList.add('active');$('recIndicator').hidden=false;$('timer').textContent='0:00';
-  recTimer=setInterval(()=>{const elapsed=(performance.now()-recordStart)/1000;$('timer').textContent=timeLabel(elapsed);if(elapsed>=120.5)stop('Time limit reached');},200);
+  recTimer=setInterval(()=>{const elapsed=(performance.now()-recordStart)/1000;$('timer').textContent=timeLabel(elapsed);if(elapsed>=RECORD_SECONDS+(recordWhole?.5:0))stop('Time limit reached');},200);
   if(recordWhole)await withTimeout(video.play(),5000,'Could not start clip.');
-  if(rec===r&&r.state==='recording')status(`Recording ${r.mimeType||'video'}${a?' / audio':' / silent'}${recordWhole?' / whole clip':' / max 120 s'}.`);
+  if(rec===r&&r.state==='recording')status(`Recording ${r.mimeType||'video'}${a?' / audio':' / silent'}${recordWhole?' / whole clip':' / max 5 min'}.`);
  }catch(e){if(rec){recFailed=true;stop('Recording interrupted');}else{cleanup();recordWhole=false;}status('Recorder: '+e.message);}finally{busy=false;locks();}
 }
 function stop(reason=''){
